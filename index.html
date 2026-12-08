@@ -57,6 +57,26 @@
     user-select: none;
   }
 
+  /* ---------- 照片按钮 ---------- */
+  .picbtn {
+    position: fixed;
+    left: 18px;
+    top: calc(16px + env(safe-area-inset-top));
+    z-index: 20;
+    padding: 8px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(140, 200, 215, .24);
+    background: rgba(8, 22, 28, .72);
+    color: #cfe6ee;
+    font-family: inherit;
+    font-size: 12.5px;
+    letter-spacing: .05em;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background .25s, color .25s;
+  }
+  .picbtn:hover { background: rgba(18, 44, 56, .92); color: #f0fbff; }
+
   /* ---------- 手势按钮 ---------- */
   .gbtn {
     position: fixed;
@@ -190,6 +210,9 @@
 </div>
 <div class="badge">v17.6</div>
 
+<button class="picbtn" id="photoBtn" type="button">＋ 照片球</button>
+<input id="photoInput" type="file" accept="image/*" multiple hidden />
+
 <button class="gbtn" id="gestureBtn" type="button">✋ 开启手势</button>
 
 <div class="campanel" id="camPanel">
@@ -202,10 +225,11 @@
   <h4>Gesture</h4>
   <ul>
     <li><span>张开五指</span>树灯全亮</li>
-    <li><span>握拳</span>熄灯静场</li>
+    <li><span>握拳</span>熄灯 · 光点聚拢</li>
     <li><span>只伸食指</span>左右移动转树</li>
     <li><span>拇指食指捏合</span>拉近拉远</li>
     <li><span>双手都张开</span>暴雪模式</li>
+    <li><span>松开拳头</span>光点炸开</li>
   </ul>
 </div>
 
@@ -227,6 +251,8 @@
   var LIGHT_COUNT = 150;
   var GARLAND_COUNT = 150;
   var BAUBLE_COUNT = 9;
+  var ORB_COUNT = 6;
+  var MOTE_COUNT = 240;
   var FOCAL = 900;
 
   var LIGHT_COLORS = ["#ffd66b", "#ff5d6c", "#7ff0ff", "#ffffff", "#c084fc", "#5fffa8"];
@@ -237,6 +263,10 @@
   var baubles = [];
   var snow = [];
   var stars = [];
+  var orbs = [];
+  var motes = [];
+  var gather = 0, gatherT = 0, burst = 0;
+  var autoClock = 0;
   var sprites = {};
 
   var angle = 0;
@@ -244,8 +274,8 @@
   var time = 0;
 
   /* ---------- 手势控制总线 ---------- */
-  var ctl = { zoom: 1, bright: 1, spin: 0, snow: 1 };
-  var tgt = { zoom: 1, bright: 1, spin: 0, snow: 1 };
+  var ctl = { zoom: 1, bright: 1, spin: 0, snow: 1, gather: 0 };
+  var tgt = { zoom: 1, bright: 1, spin: 0, snow: 1, gather: 0 };
   window.treeCtl = {
     set: function (o) {
       if (!o) return;
@@ -253,8 +283,11 @@
       if (typeof o.bright === "number") tgt.bright = o.bright;
       if (typeof o.spin === "number") tgt.spin = o.spin;
       if (typeof o.snow === "number") tgt.snow = o.snow;
+      if (typeof o.gather === "number") tgt.gather = o.gather ? 1 : 0;
+      tgt.stamp = (window.performance ? performance.now() : Date.now());
     },
-    reset: function () { tgt.zoom = 1; tgt.bright = 1; tgt.spin = 0; tgt.snow = 1; },
+    burst: function () { burst = 1; },
+    reset: function () { tgt.zoom = 1; tgt.bright = 1; tgt.spin = 0; tgt.snow = 1; tgt.gather = 0; },
     state: ctl
   };
 
@@ -341,6 +374,119 @@
       sprites[LIGHT_COLORS[c]] = makeSprite(LIGHT_COLORS[c], 96);
     }
     sprites.__warm = makeSprite("rgba(255,206,130,1)", 128);
+    sprites.__mote = makeSprite("rgba(198,232,255,1)", 64);
+    sprites.__moteWarm = makeSprite("rgba(255,214,150,1)", 64);
+
+    buildOrbs();
+    buildMotes();
+  }
+
+  /* ---------- 光点粒子：自由漂浮 ↔ 聚拢成球壳 ↔ 炸开 ---------- */
+  function buildMotes() {
+    motes.length = 0;
+    for (var i = 0; i < MOTE_COUNT; i++) {
+      var a = rand(0, Math.PI * 2);
+      var b = Math.acos(rand(-1, 1));
+      motes.push({
+        ax: Math.cos(a) * Math.sin(b),
+        ay: Math.cos(b),
+        az: Math.sin(a) * Math.sin(b),
+        driftR: rand(TREE_R * 1.05, TREE_R * 2.7),
+        driftY: rand(-50, TREE_H + 60),
+        phase: rand(0, Math.PI * 2),
+        speed: rand(0.35, 1.15),
+        size: rand(1.1, 3.0),
+        warm: Math.random() < 0.28
+      });
+    }
+  }
+
+  /* ---------- 照片球 ---------- */
+  var DEFAULT_PHOTOS = [
+    "./vendor/photos/snow-cabin.jpg",
+    "./vendor/photos/gifts.jpg",
+    "./vendor/photos/reindeer.jpg",
+    "./vendor/photos/window-tree.jpg"
+  ];
+  var PHOTO_KEY = "ct-photo-orbs-v1";
+
+  function buildOrbs() {
+    orbs.length = 0;
+    for (var i = 0; i < ORB_COUNT; i++) {
+      var t = 0.07 + (i / ORB_COUNT) * 0.74 + rand(-0.03, 0.03);
+      var y = t * TREE_H;
+      var r = TREE_R * Math.pow(1 - t, 0.92) * 1.42 + 6;
+      var a = (i / ORB_COUNT) * Math.PI * 2 + rand(-0.35, 0.35);
+      orbs.push({
+        x: Math.cos(a) * r,
+        y: y,
+        z: Math.sin(a) * r,
+        r: rand(15, 19.5),
+        tex: null,
+        mine: false
+      });
+    }
+    var saved = [];
+    try { saved = JSON.parse(localStorage.getItem(PHOTO_KEY) || "[]") || []; } catch (e) { saved = []; }
+    saved.slice(0, ORB_COUNT).forEach(function (src, i) { loadPhoto(src, i, true); });
+    for (var j = 0; j < DEFAULT_PHOTOS.length; j++) loadPhoto(DEFAULT_PHOTOS[j], -1, false);
+  }
+
+  // idx >= 0 表示指定第几个球，-1 表示找第一个空的球
+  function loadPhoto(src, idx, mine) {
+    var img = new Image();
+    img.onload = function () {
+      var tex = makeOrbTex(img);
+      var slot = -1;
+      if (idx >= 0 && orbs[idx]) slot = idx;
+      else {
+        for (var k = 0; k < orbs.length; k++) { if (!orbs[k].tex) { slot = k; break; } }
+      }
+      if (slot < 0) slot = (Math.random() * orbs.length) | 0;
+      if (orbs[slot]) { orbs[slot].tex = tex; orbs[slot].mine = mine; }
+    };
+    img.src = src;
+  }
+
+  function makeOrbTex(img) {
+    var S = 256;
+    var c = document.createElement("canvas");
+    c.width = c.height = S;
+    var g = c.getContext("2d");
+    var iw = img.naturalWidth || img.width || S;
+    var ih = img.naturalHeight || img.height || S;
+    var k = Math.max(S / iw, S / ih);
+    var w = iw * k, h = ih * k;
+    g.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+    g.globalCompositeOperation = "destination-in";
+    g.beginPath();
+    g.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
+    g.fill();
+    return c;
+  }
+
+  function savePhotos() {
+    try {
+      var list = [];
+      for (var i = 0; i < orbs.length; i++) {
+        if (orbs[i].mine && orbs[i].tex) list.push(orbs[i].tex.toDataURL("image/jpeg", 0.72));
+      }
+      localStorage.setItem(PHOTO_KEY, JSON.stringify(list));
+    } catch (e) { /* 存不下就算了，不影响当前显示 */ }
+  }
+
+  function addPhotos(files) {
+    if (!files || !files.length) return;
+    var n = Math.min(files.length, orbs.length);
+    for (var i = 0; i < n; i++) {
+      var f = files[i];
+      if (!f.type || f.type.indexOf("image") !== 0) continue;
+      var url = URL.createObjectURL(f);
+      var slot = i;
+      loadPhoto(url, slot, true);
+      setTimeout(function (u) { return function () { URL.revokeObjectURL(u); }; }(url), 8000);
+    }
+    setTimeout(savePhotos, 1200);
   }
 
   /* ---------- 背景星与雪 ---------- */
@@ -366,6 +512,100 @@
         alpha: rand(0.25, 0.85)
       });
     }
+  }
+
+  function drawOrb(pr, d, bright) {
+    var R = d.r * pr.p * scale;
+    if (R < 1.2) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, 0.62 + 0.4 * bright);
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, R, 0, Math.PI * 2);
+    ctx.clip();
+    if (d.tex) {
+      ctx.drawImage(d.tex, pr.x - R, pr.y - R, R * 2, R * 2);
+    } else {
+      var bg = ctx.createRadialGradient(pr.x - R * 0.3, pr.y - R * 0.35, R * 0.1, pr.x, pr.y, R);
+      bg.addColorStop(0, "#f7fbff");
+      bg.addColorStop(0.5, "#9fc6d8");
+      bg.addColorStop(1, "#2b4a58");
+      ctx.fillStyle = bg;
+      ctx.fillRect(pr.x - R, pr.y - R, R * 2, R * 2);
+    }
+    // 玻璃罩反光与压暗，做出球体感
+    var gl = ctx.createLinearGradient(pr.x - R, pr.y - R, pr.x + R * 0.5, pr.y + R * 0.8);
+    gl.addColorStop(0, "rgba(255,255,255,0.42)");
+    gl.addColorStop(0.35, "rgba(255,255,255,0.04)");
+    gl.addColorStop(1, "rgba(4,14,20,0.42)");
+    ctx.fillStyle = gl;
+    ctx.fillRect(pr.x - R, pr.y - R, R * 2, R * 2);
+
+    var spec = ctx.createRadialGradient(pr.x - R * 0.36, pr.y - R * 0.4, 0, pr.x - R * 0.36, pr.y - R * 0.4, R * 0.62);
+    spec.addColorStop(0, "rgba(255,255,255,0.6)");
+    spec.addColorStop(0.55, "rgba(255,255,255,0.08)");
+    spec.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = spec;
+    ctx.fillRect(pr.x - R, pr.y - R, R * 2, R * 2);
+    ctx.restore();
+
+    // 边缘一圈冷光
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = "rgba(190,235,255," + (0.28 * bright).toFixed(3) + ")";
+    ctx.lineWidth = Math.max(1, R * 0.06);
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, R * 0.97, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+
+  function drawMotes() {
+    var cosA = Math.cos(angle), sinA = Math.sin(angle);
+    var tilt = -0.10 + mouseX * 0.012;
+    var cosT = Math.cos(tilt), sinT = Math.sin(tilt);
+    var t = time * 0.001;
+    var bright = ctl.bright;
+    var shellR = TREE_R * 2.0;
+    var swirl = angle * 1.7 + t * 0.55;
+    var cosS = Math.cos(swirl), sinS = Math.sin(swirl);
+
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < motes.length; i++) {
+      var m = motes[i];
+      var dx = Math.cos(t * m.speed + m.phase) * m.driftR;
+      var dz = Math.sin(t * m.speed + m.phase) * m.driftR;
+      var dy = m.driftY + Math.sin(t * m.speed * 0.7 + m.phase) * 22;
+
+      var bx = m.ax * shellR;
+      var bz = m.az * shellR;
+      var sx = bx * cosS - bz * sinS;
+      var sz = bx * sinS + bz * cosS;
+      var sy = TREE_H * 0.5 + m.ay * TREE_H * 0.66;
+
+      var g = gather;
+      var x = dx + (sx - dx) * g;
+      var y = dy + (sy - dy) * g;
+      var z = dz + (sz - dz) * g;
+
+      if (burst > 0.002) {
+        var k = 1 + burst * 2.4;
+        x *= k;
+        z *= k;
+        y = TREE_H * 0.5 + (y - TREE_H * 0.5) * k;
+      }
+
+      var p = project(x, y, z, cosA, sinA, cosT, sinT);
+      var size = m.size * p.p * scale * (1.5 + gather * 0.5);
+      if (size < 0.5) continue;
+      var a = (0.3 + 0.55 * Math.abs(Math.sin(t * 1.7 + m.phase))) * Math.min(1.4, bright);
+      a *= 0.75 + gather * 0.55;
+      if (burst > 0.002) a *= 0.55 + burst * 0.7;
+      ctx.globalAlpha = Math.max(0, Math.min(1, a));
+      var sp = m.warm ? sprites.__moteWarm : sprites.__mote;
+      ctx.drawImage(sp, p.x - size, p.y - size, size * 2, size * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
   }
 
   /* ---------- 尺寸 ---------- */
@@ -458,6 +698,11 @@
       p = project(baubles[i].x, baubles[i].y, baubles[i].z, cosA, sinA, cosT, sinT);
       buf.push({ p: p, t: 1, d: baubles[i] });
     }
+    for (i = 0; i < orbs.length; i++) {
+      if (!orbs[i].tex) continue;
+      p = project(orbs[i].x, orbs[i].y, orbs[i].z, cosA, sinA, cosT, sinT);
+      buf.push({ p: p, t: 3, d: orbs[i] });
+    }
     for (i = 0; i < lights.length; i++) {
       p = project(lights[i].x, lights[i].y, lights[i].z, cosA, sinA, cosT, sinT);
       buf.push({ p: p, t: 2, d: lights[i] });
@@ -489,6 +734,8 @@
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, sz, 0, Math.PI * 2);
         ctx.fill();
+      } else if (item.t === 3) {
+        drawOrb(pr, d, bright);
       } else if (item.t === 1) {
         var br = d.r * pr.p * scale * 1.35;
         if (br < 0.6) continue;
@@ -599,6 +846,14 @@
       var ox = layer * 0.17, oy = layer * 0.31;
       var px = ((s.x + ox) % 1) * W;
       var py = ((s.y + oy) % 1) * H;
+      if (gather > 0.01) {
+        // 聚合时雪花被卷向树心
+        var pull = gather * gather * 0.045;
+        s.x += (cx / W - s.x) * pull;
+        s.y += (cy / H - s.y) * pull;
+        px = ((s.x + ox) % 1) * W;
+        py = ((s.y + oy) % 1) * H;
+      }
       ctx.globalAlpha = s.alpha * (layer === 0 ? 1 : 0.55);
       ctx.fillStyle = "#eaf6ff";
       ctx.beginPath();
@@ -635,6 +890,23 @@
     ctl.bright += (tgt.bright - ctl.bright) * 0.075;
     ctl.spin += (tgt.spin - ctl.spin) * 0.08;
     ctl.snow += (tgt.snow - ctl.snow) * 0.06;
+    ctl.gather += (tgt.gather - ctl.gather) * 0.06;
+    gather = ctl.gather;
+    burst *= 0.945;
+    if (burst < 0.002) burst = 0;
+
+    // 没人做手势时，隔一会儿自己聚一次、再炸开
+    autoClock += dt;
+    var lastSet = tgt.stamp || 0;
+    var idle = (now - lastSet) > 9000;
+    if (idle && tgt.gather === 0 && autoClock > 21000) {
+      autoClock = 0;
+      tgt.gather = 1;
+      setTimeout(function () {
+        tgt.gather = 0;
+        burst = 1;
+      }, 3400);
+    }
 
     angle += dt * (0.00028 + ctl.spin);
     mouseX += (mouseXTarget - mouseX) * 0.05;
@@ -643,6 +915,7 @@
     drawBackground();
     drawGlowFloor();
     drawTree();
+    drawMotes();
     drawSnow();
     drawVignette();
 
@@ -725,6 +998,22 @@
   }
   window.treeMusic = toggleMusic;
 
+  /* ---------- 照片球交互 ---------- */
+  var photoBtn = document.getElementById("photoBtn");
+  var photoInput = document.getElementById("photoInput");
+  if (photoBtn && photoInput) {
+    photoBtn.addEventListener("click", function () { photoInput.click(); });
+    photoInput.addEventListener("change", function () {
+      addPhotos(photoInput.files);
+      photoInput.value = "";
+    });
+    window.addEventListener("dragover", function (e) { e.preventDefault(); });
+    window.addEventListener("drop", function (e) {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addPhotos(e.dataTransfer.files);
+    });
+  }
+
   /* ---------- 交互 ---------- */
   document.addEventListener("pointerdown", function (e) {
     if (e.target.closest && e.target.closest("button")) return;
@@ -768,6 +1057,7 @@ let rafId = 0;
 let lastDetect = 0;
 let lastSeen = 0;
 let currentName = "idle";
+let lastGesture = "idle";
 
 const HAND_CONNECTIONS = [
   [0,1],[1,2],[2,3],[3,4],
@@ -821,15 +1111,15 @@ function applyGesture(name, hand) {
   if (!T) return;
 
   if (name === "storm") {
-    T.set({ bright: 1.5, snow: 2.8, zoom: 1.04, spin: 0.0006 });
+    T.set({ bright: 1.5, snow: 2.8, zoom: 1.04, spin: 0.0006, gather: 0 });
   } else if (name === "open") {
-    T.set({ bright: 1.45, snow: 1.1, zoom: 1.07, spin: 0 });
+    T.set({ bright: 1.45, snow: 1.1, zoom: 1.07, spin: 0, gather: 0 });
   } else if (name === "fist") {
-    T.set({ bright: 0.16, snow: 0.35, zoom: 0.96, spin: 0 });
+    T.set({ bright: 0.16, snow: 0.35, zoom: 0.96, spin: 0, gather: 1 });
   } else if (name === "point" && hand) {
-    T.set({ bright: 1.1, spin: (hand.cx - 0.5) * 0.0042, snow: 1 });
+    T.set({ bright: 1.1, spin: (hand.cx - 0.5) * 0.0042, snow: 1, gather: 0 });
   } else if (name === "pinch" && hand) {
-    T.set({ bright: 1.15, zoom: map(hand.pinch, 0.3, 1.5, 1.62, 0.7), snow: 1 });
+    T.set({ bright: 1.15, zoom: map(hand.pinch, 0.3, 1.5, 1.62, 0.7), snow: 1, gather: 0 });
   } else {
     T.reset();
   }
@@ -898,6 +1188,10 @@ function tick() {
   } else {
     name = classify(infos[0]);
   }
+
+  // 握拳收起的光点，张开手时炸开
+  if ((name === "open" || name === "storm") && lastGesture === "fist") window.treeCtl.burst();
+  lastGesture = name;
 
   if (name !== currentName) {
     currentName = name;
