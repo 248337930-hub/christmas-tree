@@ -1,6 +1,6 @@
 # Christmas Tree v17.6
 
-一个 3D 圣诞树网页：纯 Canvas 2D 手写 3D 投影，支持摄像头手势互动。运行时不访问任何外网 CDN，模型和运行库都在仓库里。
+一个 3D 圣诞树网页：纯 Canvas 2D 手写 3D 投影，支持摄像头手势互动。页面本体零依赖，手势用的模型和运行库同时放在仓库和 CDN 镜像里，就近取快的那个。
 
 ## 效果
 
@@ -30,7 +30,8 @@
 ## 运行要求
 
 - 手势功能需要 `https://` 或 `localhost`，浏览器才允许调摄像头；直接双击 `index.html`（`file://`）只能用静态效果
-- 首次点开会加载 7.5MB 手部模型，失败时点按钮重试即可
+- 首次开启要下载约 15MB（手部模型 + WASM 运行时），页面加载后会自动在后台预取，点按钮基本即开；下好一次会存进浏览器缓存，之后都是秒开
+- 模型和 WASM 有四个源并发抢跑（国内 CDN、jsDelivr 两个节点、仓库自带文件），谁先完成用谁，全部失败时回退到仓库里的原始 `.task`
 
 本地起服务：
 
@@ -44,9 +45,10 @@ python -m http.server 8000
 
 ```
 index.html              页面本体（渲染 + 手势逻辑）
-vendor/hand_landmarker.task   手部关键点模型
-vendor/vision_bundle.mjs      MediaPipe Tasks Vision 运行库
-vendor/wasm/                  WASM 运行时
+vendor/hand_landmarker.task      手部关键点模型（原始，7.5MB）
+vendor/hand_landmarker.task.gz   同一模型的 gzip 版（5.6MB），浏览器先下它再解压
+vendor/vision_bundle.mjs         MediaPipe Tasks Vision 运行库
+vendor/wasm/                     WASM 运行时（simd 与 nosimd 两套）
 ```
 
 ## 自定义
