@@ -229,7 +229,7 @@
     <li><span>只伸食指</span>左右移动转树</li>
     <li><span>拇指食指捏合</span>拉近拉远</li>
     <li><span>双手都张开</span>暴雪模式</li>
-    <li><span>松开拳头</span>光点炸开</li>
+    <li><span>剪刀手</span>光点炸开</li>
   </ul>
 </div>
 
@@ -1073,6 +1073,7 @@ const NAMES = {
   open: "张开手掌：树灯全亮",
   fist: "握拳：熄灯",
   point: "食指指路：转动树",
+  scissors: "剪刀手：光点炸开",
   pinch: "捏合：调整远近",
   storm: "双手张开：暴雪",
   none: "把手放进画面"
@@ -1097,6 +1098,8 @@ function analyzeHand(lm) {
 
 function classify(h) {
   if (h.count === 0) return "fist";
+  // 食指 + 中指伸出，且拇指食指分开，算剪刀手
+  if ((h.count === 2 || h.count === 3) && h.ext[0] && h.ext[1] && !h.ext[2] && !h.ext[3] && h.pinch >= 0.5) return "scissors";
   if (h.pinch < 0.5 && h.count <= 3) return "pinch";
   if (h.count >= 4) return "open";
   if (h.count === 1 && h.ext[0]) return "point";
@@ -1116,6 +1119,8 @@ function applyGesture(name, hand) {
     T.set({ bright: 1.45, snow: 1.1, zoom: 1.07, spin: 0, gather: 0 });
   } else if (name === "fist") {
     T.set({ bright: 0.16, snow: 0.35, zoom: 0.96, spin: 0, gather: 1 });
+  } else if (name === "scissors") {
+    T.set({ bright: 1.25, snow: 1, zoom: 1.02, spin: 0, gather: 0 });
   } else if (name === "point" && hand) {
     T.set({ bright: 1.1, spin: (hand.cx - 0.5) * 0.0042, snow: 1, gather: 0 });
   } else if (name === "pinch" && hand) {
@@ -1189,8 +1194,8 @@ function tick() {
     name = classify(infos[0]);
   }
 
-  // 握拳收起的光点，张开手时炸开
-  if ((name === "open" || name === "storm") && lastGesture === "fist") window.treeCtl.burst();
+  // 比出剪刀手的瞬间炸一次（保持姿势不会连续炸）
+  if (name === "scissors" && lastGesture !== "scissors") window.treeCtl.burst();
   lastGesture = name;
 
   if (name !== currentName) {
