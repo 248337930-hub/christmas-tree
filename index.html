@@ -911,7 +911,11 @@ const MODEL_RAW = "./vendor/hand_landmarker.task";
 const CACHE_NAME = "ct-hand-model-v1";
 const CACHE_KEY = "hand-landmarker-v1";
 
+// 手部模型镜像源，按实测速度排序；多个源并发抢跑，谁先完成用谁
+const CDN_GZ = "https://aka.doubaocdn.com/s/YIxfgZJVMq";   // 国内 CDN，实测数 MB/s
+const CDN_RAW = "https://aka.doubaocdn.com/s/ruXYzw8jTj";
 const CDN_SOURCES = [
+  { url: CDN_GZ, gz: true },
   { url: "https://gcore.jsdelivr.net/gh/248337930-hub/christmas-tree@main/vendor/hand_landmarker.task.gz", gz: true },
   { url: MODEL_GZ, gz: true },
   { url: "https://fastly.jsdelivr.net/gh/248337930-hub/christmas-tree@main/vendor/hand_landmarker.task.gz", gz: true }
@@ -991,7 +995,21 @@ function raceSources(sources, onProgress) {
   });
 }
 
+let modelPromise = null;
+
 async function loadModel(onProgress) {
+  if (modelBlob) return modelBlob;
+  // 多个入口（悬停预取 / 空闲预取 / 点击）可能同时触发，保证只下载一次
+  if (!modelPromise) {
+    modelPromise = loadModelOnce(onProgress).catch((e) => {
+      modelPromise = null;
+      throw e;
+    });
+  }
+  return modelPromise;
+}
+
+async function loadModelOnce(onProgress) {
   if (modelBlob) return modelBlob;
 
   let cache = null;
@@ -1008,13 +1026,18 @@ async function loadModel(onProgress) {
   }
 
   const canGz = typeof DecompressionStream !== "undefined";
-  const sources = canGz ? CDN_SOURCES : [{ url: MODEL_RAW, gz: false }];
+  const sources = canGz ? CDN_SOURCES : [{ url: CDN_RAW, gz: false }, { url: MODEL_RAW, gz: false }];
 
   let blob = null;
   try {
     blob = await raceSources(sources, onProgress);
   } catch (e) {
-    blob = await fetchWithProgress(MODEL_RAW, onProgress);
+    // 全部镜像都失败时，退回原始 .task
+    try {
+      blob = await fetchWithProgress(CDN_RAW, onProgress);
+    } catch (e2) {
+      blob = await fetchWithProgress(MODEL_RAW, onProgress);
+    }
   }
 
   modelBlob = blob;
@@ -1024,9 +1047,28 @@ async function loadModel(onProgress) {
   return blob;
 }
 
+// wasm 运行时（9MB）同样走国内 CDN，本地目录作为兜底
+const CDN_WASM_JS = "https://aka.doubaocdn.com/s/ffPbISgOPl";
+const CDN_WASM_BIN = "https://aka.doubaocdn.com/s/ykmWaz7CzM";
+
+function simdOK() {
+  try {
+    return WebAssembly.validate(new Uint8Array([
+      0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11
+    ]));
+  } catch (e) { return false; }
+}
+
 async function ensureLandmarker(onProgress) {
   if (landmarker) return landmarker;
-  const fileset = await FilesetResolver.forVisionTasks("./vendor/wasm");
+  let fileset;
+  try {
+    fileset = simdOK() && CDN_WASM_JS
+      ? { wasmLoaderPath: CDN_WASM_JS, wasmBinaryPath: CDN_WASM_BIN }
+      : await FilesetResolver.forVisionTasks("./vendor/wasm");
+  } catch (e) {
+    fileset = await FilesetResolver.forVisionTasks("./vendor/wasm");
+  }
 
   const opts = {
     baseOptions: { modelAssetPath: MODEL_RAW, delegate: "GPU" },
@@ -1049,7 +1091,13 @@ async function ensureLandmarker(onProgress) {
     landmarker = await HandLandmarker.createFromOptions(fileset, opts);
   } catch (e) {
     opts.baseOptions.delegate = "CPU";
-    landmarker = await HandLandmarker.createFromOptions(fileset, opts);
+    try {
+      landmarker = await HandLandmarker.createFromOptions(fileset, opts);
+    } catch (e2) {
+      // CDN 上的 wasm 不可用时退回本地目录
+      const local = await FilesetResolver.forVisionTasks("./vendor/wasm");
+      landmarker = await HandLandmarker.createFromOptions(local, opts);
+    }
   }
   return landmarker;
 }
