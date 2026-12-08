@@ -253,6 +253,7 @@
   var BAUBLE_COUNT = 9;
   var ORB_COUNT = 6;
   var MOTE_COUNT = 240;
+  var FRAG_PER_PHOTO = 28;
   var FOCAL = 900;
 
   var LIGHT_COLORS = ["#ffd66b", "#ff5d6c", "#7ff0ff", "#ffffff", "#c084fc", "#5fffa8"];
@@ -265,6 +266,8 @@
   var stars = [];
   var orbs = [];
   var motes = [];
+  var frags = [];
+  var photoAtlases = [];
   var gather = 0, gatherT = 0, burst = 0;
   var autoClock = 0;
   var sprites = {};
@@ -444,6 +447,10 @@
       }
       if (slot < 0) slot = (Math.random() * orbs.length) | 0;
       if (orbs[slot]) { orbs[slot].tex = tex; orbs[slot].mine = mine; }
+      if (photoAtlases.length < 8) {
+        photoAtlases.push(makeAtlas(img));
+        buildFragments();
+      }
     };
     img.src = src;
   }
@@ -463,6 +470,71 @@
     g.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
     g.fill();
     return c;
+  }
+
+  // 每张照片切成 6×6 小块，块边缘做柔化，拼在树上时才不会像马赛克
+  function makeAtlas(img) {
+    var TILE = 72, N = 6, S = TILE * N;
+    var c = document.createElement("canvas");
+    c.width = c.height = S;
+    var g = c.getContext("2d");
+    var iw = img.naturalWidth || img.width || S;
+    var ih = img.naturalHeight || img.height || S;
+    var k = Math.max(S / iw, S / ih);
+    g.filter = "brightness(1.2) saturate(1.06)";
+    g.drawImage(img, (S - iw * k) / 2, (S - ih * k) / 2, iw * k, ih * k);
+    g.filter = "none";
+
+    // 软边遮罩先画在独立画布上，再一次性套用（直接逐块 destination-in 会把其他块擦掉）
+    var mask = document.createElement("canvas");
+    mask.width = mask.height = S;
+    var mg = mask.getContext("2d");
+    for (var y = 0; y < N; y++) {
+      for (var x = 0; x < N; x++) {
+        var mx = x * TILE + TILE / 2;
+        var my = y * TILE + TILE / 2;
+        var grd = mg.createRadialGradient(mx, my, TILE * 0.1, mx, my, TILE * 0.58);
+        grd.addColorStop(0, "rgba(0,0,0,1)");
+        grd.addColorStop(0.86, "rgba(0,0,0,1)");
+        grd.addColorStop(1, "rgba(0,0,0,0)");
+        mg.fillStyle = grd;
+        mg.fillRect(x * TILE, y * TILE, TILE, TILE);
+      }
+    }
+    g.globalCompositeOperation = "destination-in";
+    g.drawImage(mask, 0, 0);
+    // 轻微暖调，融进树的灯光
+    g.globalCompositeOperation = "source-atop";
+    g.fillStyle = "rgba(255,205,150,0.12)";
+    g.fillRect(0, 0, S, S);
+    g.globalCompositeOperation = "source-over";
+    return { canvas: c, tile: TILE, n: N };
+  }
+
+  function buildFragments() {
+    frags.length = 0;
+    if (!photoAtlases.length) return;
+    var total = photoAtlases.length * FRAG_PER_PHOTO;
+    var idx = 0;
+    for (var a = 0; a < photoAtlases.length; a++) {
+      var at = photoAtlases[a];
+      for (var k2 = 0; k2 < FRAG_PER_PHOTO; k2++) {
+        var t = (idx + rand(0.1, 0.9)) / total;
+        var y = t * TREE_H * 0.96;
+        var r = TREE_R * Math.pow(1 - t, 0.92) * rand(0.88, 1.03);
+        var ang = idx * 2.399963 + rand(-0.35, 0.35);
+        frags.push({
+          atlas: at,
+          sx: ((Math.random() * at.n) | 0) * at.tile,
+          sy: ((Math.random() * at.n) | 0) * at.tile,
+          x: Math.cos(ang) * r,
+          y: y + rand(-7, 7),
+          z: Math.sin(ang) * r,
+          phase: rand(0, Math.PI * 2)
+        });
+        idx++;
+      }
+    }
   }
 
   function savePhotos() {
@@ -556,6 +628,19 @@
     ctx.arc(pr.x, pr.y, R * 0.97, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+
+  var FRAG_SIZE = 11.5;
+
+  function drawFrag(pr, f, bright) {
+    var w = FRAG_SIZE * pr.p * scale * 1.5;
+    if (w < 1.1) return;
+    var a = (0.5 + 0.1 * Math.sin(time * 0.0013 + f.phase)) * Math.min(1.25, bright);
+    if (burst > 0.002) a *= 0.45 + burst * 0.55;
+    ctx.globalAlpha = Math.max(0, Math.min(1, a));
+    ctx.drawImage(f.atlas.canvas, f.sx, f.sy, f.atlas.tile, f.atlas.tile,
+      pr.x - w / 2, pr.y - w / 2, w, w);
     ctx.globalAlpha = 1;
   }
 
@@ -703,6 +788,14 @@
       p = project(orbs[i].x, orbs[i].y, orbs[i].z, cosA, sinA, cosT, sinT);
       buf.push({ p: p, t: 3, d: orbs[i] });
     }
+    // 照片碎片跟着树一起转，聚拢时收紧、炸开时向外飞
+    var fk = 1 + burst * 1.9 - gather * 0.16;
+    for (i = 0; i < frags.length; i++) {
+      var fr = frags[i];
+      var fy2 = TREE_H * 0.5 + (fr.y - TREE_H * 0.5) * fk;
+      p = project(fr.x * fk, fy2, fr.z * fk, cosA, sinA, cosT, sinT);
+      buf.push({ p: p, t: 5, d: fr });
+    }
     for (i = 0; i < lights.length; i++) {
       p = project(lights[i].x, lights[i].y, lights[i].z, cosA, sinA, cosT, sinT);
       buf.push({ p: p, t: 2, d: lights[i] });
@@ -734,6 +827,8 @@
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, sz, 0, Math.PI * 2);
         ctx.fill();
+      } else if (item.t === 5) {
+        drawFrag(pr, d, bright);
       } else if (item.t === 3) {
         drawOrb(pr, d, bright);
       } else if (item.t === 1) {
