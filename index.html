@@ -911,6 +911,12 @@ const MODEL_RAW = "./vendor/hand_landmarker.task";
 const CACHE_NAME = "ct-hand-model-v1";
 const CACHE_KEY = "hand-landmarker-v1";
 
+const CDN_SOURCES = [
+  { url: "https://gcore.jsdelivr.net/gh/248337930-hub/christmas-tree@main/vendor/hand_landmarker.task.gz", gz: true },
+  { url: MODEL_GZ, gz: true },
+  { url: "https://fastly.jsdelivr.net/gh/248337930-hub/christmas-tree@main/vendor/hand_landmarker.task.gz", gz: true }
+];
+
 let modelObjectUrl = null;
 let modelBlob = null;
 
@@ -926,25 +932,63 @@ async function gunzip(blob) {
   }
 }
 
-async function fetchWithProgress(url, onProgress) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const total = Number(res.headers.get("content-length")) || 0;
-  if (!res.body) {
-    const buf = await res.arrayBuffer();
-    return new Blob([buf], { type: "application/octet-stream" });
-  }
-  const reader = res.body.getReader();
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    if (onProgress) onProgress(total ? Math.min(1, received / total) : 0, received, total);
-  }
-  return new Blob(chunks, { type: "application/octet-stream" });
+function fetchWithProgress(url, onProgress, signal) {
+  return fetch(url, signal ? { signal } : undefined).then(async (res) => {
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const total = Number(res.headers.get("content-length")) || 0;
+    if (!res.body) {
+      const buf = await res.arrayBuffer();
+      onProgress && onProgress(buf.byteLength, buf.byteLength);
+      return new Blob([buf], { type: "application/octet-stream" });
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      onProgress && onProgress(received, total);
+    }
+    return new Blob(chunks, { type: "application/octet-stream" });
+  });
+}
+
+function raceSources(sources, onProgress) {
+  const ctrls = [];
+  const jobs = sources.map((src) => {
+    const ac = new AbortController();
+    ctrls.push(ac);
+    return (async () => {
+      const raw = await fetchWithProgress(src.url, (got, total) => {
+        onProgress && onProgress(got, total);
+      }, ac.signal);
+      if (!src.gz) return raw;
+      const out = await gunzip(raw);
+      if (!out) throw new Error("gunzip failed");
+      return out;
+    })();
+  });
+
+  return new Promise((resolve, reject) => {
+    let failed = 0;
+    let settled = false;
+    jobs.forEach((job) => {
+      job.then((blob) => {
+        if (settled) return;
+        settled = true;
+        ctrls.forEach((c) => c.abort());
+        resolve(blob);
+      }).catch(() => {
+        if (settled) return;
+        if (++failed === jobs.length) {
+          settled = true;
+          reject(new Error("all sources failed"));
+        }
+      });
+    });
+  });
 }
 
 async function loadModel(onProgress) {
@@ -957,21 +1001,21 @@ async function loadModel(onProgress) {
       const hit = await cache.match(CACHE_KEY);
       if (hit) {
         modelBlob = await hit.blob();
-        if (onProgress) onProgress(1, modelBlob.size, modelBlob.size);
+        onProgress && onProgress(modelBlob.size, modelBlob.size);
         return modelBlob;
       }
     } catch (e) { /* 缓存不可用就直连下载 */ }
   }
 
   const canGz = typeof DecompressionStream !== "undefined";
+  const sources = canGz ? CDN_SOURCES : [{ url: MODEL_RAW, gz: false }];
+
   let blob = null;
   try {
-    const raw = await fetchWithProgress(canGz ? MODEL_GZ : MODEL_RAW, onProgress);
-    blob = canGz ? await gunzip(raw) : raw;
+    blob = await raceSources(sources, onProgress);
   } catch (e) {
-    blob = null;
+    blob = await fetchWithProgress(MODEL_RAW, onProgress);
   }
-  if (!blob) blob = await fetchWithProgress(MODEL_RAW, onProgress);
 
   modelBlob = blob;
   if (cache) {
@@ -1031,9 +1075,10 @@ async function start() {
     sizeOverlay();
     label.textContent = modelBlob ? "初始化中…" : "加载手部模型…";
 
-    await ensureLandmarker((pct, got, total) => {
-      label.textContent = "加载手部模型 " + Math.round(pct * 100) + "%" +
-        (total ? " · " + fmtMB(got) + "/" + fmtMB(total) : "");
+    await ensureLandmarker((got, total) => {
+      const pct = total ? Math.round(Math.min(1, got / total) * 100) : null;
+      label.textContent = "加载手部模型 " +
+        (pct === null ? fmtMB(got) : pct + "% · " + fmtMB(got) + "/" + fmtMB(total));
     });
 
     running = true;
@@ -1086,6 +1131,16 @@ btn.addEventListener("click", (e) => {
 btn.addEventListener("pointerenter", () => {
   if (!running && !modelBlob) loadModel().catch(() => {});
 }, { once: true });
+
+// 桌面端空闲时后台预取，进入页面后点手势基本是秒开
+window.addEventListener("load", () => {
+  const conn = navigator.connection;
+  const saveData = conn && (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || ""));
+  if (saveData || window.innerWidth < 700) return;
+  setTimeout(() => {
+    if (!running && !modelBlob) loadModel().catch(() => {});
+  }, 1500);
+});
 
 window.addEventListener("resize", () => {
   if (running) sizeOverlay();
