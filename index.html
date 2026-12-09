@@ -937,7 +937,7 @@
   }
 
   function shapeScale() {
-    return Math.min(W * 0.21, 285) / 380;
+    return Math.max(132, Math.min(W * 0.22, 300)) / 380;
   }
 
   function drawSantaFlight() {
@@ -2200,6 +2200,7 @@ window.addEventListener("resize", () => {
 </script>
 </body>
 </html>
+
 
 
 
