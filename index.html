@@ -913,8 +913,8 @@
       for (var d = 0; d < 2; d++) {
         if (s.dust.length > 110) break;
         s.dust.push({
-          x: bx + rand(-0.06, 0.02) * W + (-190) * k,
-          y: by + (120 + rand(-8, 8)) * k,
+          x: bx + rand(-0.02, 0.0) * W + (-178) * k,
+          y: by + (116 + rand(-5, 5)) * k,
           vx: rand(-0.35, -0.05),
           vy: rand(-0.12, 0.18),
           life: 1,
@@ -926,7 +926,7 @@
       var dd = s.dust[i];
       dd.x += dd.vx * (dt / 16);
       dd.y += dd.vy * (dt / 16);
-      dd.life -= dt / 1700;
+      dd.life -= dt / 1300;
       if (dd.life <= 0) s.dust.splice(i, 1);
     }
 
@@ -954,7 +954,7 @@
     // 星尘
     for (var i = 0; i < s.dust.length; i++) {
       var d = s.dust[i];
-      var a = d.life * 0.42 * dim;
+      var a = d.life * 0.30 * dim;
       if (a <= 0.01) continue;
       ctx.globalAlpha = a;
       var ds = d.size * (0.7 + d.life * 0.8);
@@ -2200,6 +2200,7 @@ window.addEventListener("resize", () => {
 </script>
 </body>
 </html>
+
 
 
 
