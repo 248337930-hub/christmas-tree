@@ -778,7 +778,25 @@
 
   /* ---------- 夜空里的圣诞老人与驯鹿（粒子线稿） ---------- */
   var santaPts = [];
+  var santaLegPts = [];
+  // 四条腿：髋点、大小腿长度、静止角度、相位（前后腿错开，跑起来才有一前一后）
+  var SANTA_LEGS = [
+    { hx: 272, hy: 98, l1: 24.0, l2: 21.0, a1: 0.93, a2: 1.34, phase: 0.00 },
+    { hx: 263, hy: 98, l1: 22.2, l2: 23.4, a1: 1.43, a2: 1.92, phase: 3.30 },
+    { hx: 228, hy: 98, l1: 26.0, l2: 27.0, a1: 2.46, a2: 1.94, phase: 1.65 },
+    { hx: 219, hy: 93, l1: 24.7, l2: 18.4, a1: 2.64, a2: 2.25, phase: 4.95 }
+  ];
   var santa = { on: false, t: 0, form: 0, next: 8000, dur: 18000, dust: [], y: 0.30 };
+
+  function buildSantaLegs() {
+    santaLegPts = [];
+    for (var i = 0; i < SANTA_LEGS.length; i++) {
+      var arr = [];
+      for (var a = 0; a < 24; a++) arr.push({ seg: 0, t: a / 23, jx: rand(-1, 1), jy: rand(-1, 1), ph: rand(0, 6.28), sx: 0, sy: 0 });
+      for (var b = 0; b < 20; b++) arr.push({ seg: 1, t: b / 19, jx: rand(-1, 1), jy: rand(-1, 1), ph: rand(0, 6.28), sx: 0, sy: 0 });
+      santaLegPts.push(arr);
+    }
+  }
 
   function buildSantaShape() {
     var SW = 380, SH = 200;
@@ -809,11 +827,7 @@
     g.beginPath(); g.moveTo(296, 31); g.lineTo(286, 33); g.stroke();
     g.beginPath(); g.moveTo(302, 45); g.lineTo(310, 29); g.lineTo(317, 22); g.stroke();
     g.beginPath(); g.moveTo(310, 29); g.lineTo(316, 32); g.stroke();
-    // 奔跑的四肢
-    g.beginPath(); g.moveTo(272, 98); g.lineTo(287, 118); g.lineTo(292, 140); g.stroke();
-    g.beginPath(); g.moveTo(263, 98); g.lineTo(266, 120); g.lineTo(258, 142); g.stroke();
-    g.beginPath(); g.moveTo(228, 98); g.lineTo(206, 116); g.lineTo(197, 139); g.stroke();
-    g.beginPath(); g.moveTo(219, 93); g.lineTo(197, 105); g.lineTo(185, 120); g.stroke();
+    // 奔跑的四肢不在画布里画，改成单独按关节摆动（见 SANTA_LEGS）
     // 尾巴
     g.beginPath(); g.moveTo(218, 76); g.quadraticCurveTo(209, 70, 204, 60); g.stroke();
 
@@ -878,6 +892,7 @@
       var tmp = pts[i]; pts[i] = pts[j]; pts[j] = tmp;
     }
     santaPts = pts.slice(0, SANTA_COUNT);
+    buildSantaLegs();
   }
 
   function startSanta() {
@@ -886,6 +901,13 @@
       var p = santaPts[i];
       p.sx = rand(-0.1, 1.1) * W;
       p.sy = rand(0.02, 0.55) * H;
+    }
+    for (var L = 0; L < santaLegPts.length; L++) {
+      for (var q = 0; q < santaLegPts[L].length; q++) {
+        var lp = santaLegPts[L][q];
+        lp.sx = rand(-0.1, 1.1) * W;
+        lp.sy = rand(0.02, 0.55) * H;
+      }
     }
     santa.on = true;
     santa.t = 0;
@@ -945,7 +967,7 @@
     if (!s.on || s.form < 0.01) return;
     var k = shapeScale();
     var bx = -W * 0.18 + s.t * W * 1.35;
-    var by = H * s.y - Math.sin(s.t * Math.PI) * H * 0.05 + Math.sin(time * 0.0011) * 3;
+    var by = H * s.y - Math.sin(s.t * Math.PI) * H * 0.05 + Math.sin(time * 0.0011) * 3 + Math.sin(time * 0.0052) * 1.6 * k;
     var form = s.form;
     var dim = 0.55 + 0.45 * Math.min(1.2, ctl.bright);
 
@@ -975,6 +997,40 @@
       var sz = (p.nose ? 2.2 : 1.0) * (0.8 + form * 0.35);
       ctx.globalAlpha = Math.max(0, Math.min(1, (p.nose ? 0.95 : 0.62 + 0.28 * Math.sin(time * 0.004 + p.ph)) * dim * form));
       ctx.drawImage(p.nose ? sprites.__moteRed : sprites.__moteWarm, x - sz * 2, y - sz * 2, sz * 4, sz * 4);
+    }
+
+    // 四条腿绕髋关节摆动，前后腿相位错开，跑起来一前一后
+    var gait = time * 0.0052;
+    for (var L = 0; L < santaLegPts.length; L++) {
+      var leg = SANTA_LEGS[L];
+      var ph = gait + leg.phase;
+      var la1 = leg.a1 + 0.30 * Math.sin(ph);
+      var la2 = leg.a2 + 0.38 * Math.sin(ph + 0.9);
+      var kx = leg.hx + Math.cos(la1) * leg.l1;
+      var ky = leg.hy + Math.sin(la1) * leg.l1;
+      var fx = kx + Math.cos(la2) * leg.l2;
+      var fy = ky + Math.sin(la2) * leg.l2;
+      var lps = santaLegPts[L];
+      for (var q = 0; q < lps.length; q++) {
+        var lp = lps[q];
+        var lx, ly;
+        if (lp.seg === 0) {
+          lx = leg.hx + (kx - leg.hx) * lp.t;
+          ly = leg.hy + (ky - leg.hy) * lp.t;
+        } else {
+          lx = kx + (fx - kx) * lp.t;
+          ly = ky + (fy - ky) * lp.t;
+        }
+        lx += lp.jx * 0.75;
+        ly += lp.jy * 0.75;
+        var ltx = bx + (lx - 190 + Math.sin(time * 0.0024 + lp.ph) * 1.5) * k * burstK;
+        var lty = by + (ly - 100 + Math.cos(time * 0.002 + lp.ph) * 1.1) * k * burstK;
+        var lxp = lp.sx + (ltx - lp.sx) * form;
+        var lyp = lp.sy + (lty - lp.sy) * form;
+        var lsz = 0.95 + form * 0.4;
+        ctx.globalAlpha = Math.max(0, Math.min(1, (0.60 + 0.28 * Math.sin(time * 0.004 + lp.ph)) * dim * form));
+        ctx.drawImage(sprites.__moteWarm, lxp - lsz * 2, lyp - lsz * 2, lsz * 4, lsz * 4);
+      }
     }
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
@@ -2200,6 +2256,8 @@ window.addEventListener("resize", () => {
 </script>
 </body>
 </html>
+
+
 
 
 
